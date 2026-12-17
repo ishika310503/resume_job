@@ -1,35 +1,50 @@
-import requests
+"""Command-line client for the JDMatch Langflow flow.
+
+Sends a message to the deployed flow and prints the model's answer:
+match scores, skill gaps and a ranked list of the stored resumes.
+"""
+import argparse
 import os
-# API Configuration
-try:
-    api_key = os.environ["LANGFLOW_API_KEY"]
-except KeyError:
-    raise ValueError("LANGFLOW_API_KEY environment variable not found. Please set your API key in the environment variables.")
-url = "https://njg9r8vcp5.us-east-1.awsapprunner.com/api/v1/run/b482eea7-94dd-4005-84ae-951fec3e2b0f"  # The complete API endpoint URL for this flow
+import sys
 
-# Request payload configuration
-payload = {
-    "input_value": "hello world!",  # The input value to be processed by the flow
-    "output_type": "chat",  # Specifies the expected output format
-    "input_type": "chat"  # Specifies the input format
-}
+import requests
+from dotenv import load_dotenv
 
-# Request headers
-headers = {
-    "Content-Type": "application/json",
-    "x-api-key": api_key  # Authentication key from environment variable
-}
+load_dotenv()
 
-try:
-    # Send API request
-    response = requests.request("POST", url, json=payload, headers=headers)
-    response.raise_for_status()  # Raise exception for bad status codes
+DEFAULT_MESSAGE = "Rank the resumes against the job description and explain the best match."
 
-    # Print response
-    print(response.text)
 
-except requests.exceptions.RequestException as e:
-    print(f"Error making API request: {e}")
-except ValueError as e:
-    print(f"Error parsing response: {e}")
-    
+def run_flow(message: str, url: str, api_key: str, timeout: int = 120) -> str:
+    response = requests.post(
+        url,
+        json={"input_value": message, "input_type": "chat", "output_type": "chat"},
+        headers={"Content-Type": "application/json", "x-api-key": api_key},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    data = response.json()
+    try:
+        return data["outputs"][0]["outputs"][0]["results"]["message"]["text"]
+    except (KeyError, IndexError, TypeError):
+        return response.text  # unexpected shape: show the raw response
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Match resumes to a job description with JDMatch.")
+    parser.add_argument("message", nargs="?", default=DEFAULT_MESSAGE, help="What to ask the flow")
+    args = parser.parse_args()
+
+    api_key = os.getenv("LANGFLOW_API_KEY")
+    url = os.getenv("LANGFLOW_FLOW_URL")
+    if not api_key or not url:
+        sys.exit("Set LANGFLOW_API_KEY and LANGFLOW_FLOW_URL (see .env.example).")
+
+    try:
+        print(run_flow(args.message, url, api_key))
+    except requests.exceptions.RequestException as e:
+        sys.exit(f"Request to Langflow failed: {e}")
+
+
+if __name__ == "__main__":
+    main()
